@@ -15,6 +15,7 @@ import polars as pl
 from src.config import (
     OUT_DIR, SESSION_GAP, MAX_SESSION_EVENTS, PAIR_TAU, MIN_PAIR_COUNT,
     TOP_N_NEIGHBORS, POP_ALPHA, EVENT_WEIGHT, DEDUPE_REPEATS,
+    CONSECUTIVE_PAIRS,
 )
 
 
@@ -42,6 +43,22 @@ def build_sessions(hist: pl.DataFrame, cutoff_us: int) -> pl.DataFrame:
 
 def build_pairs(sess: pl.DataFrame) -> pl.DataFrame:
     """Направленные пары a -> b внутри сессии с весами."""
+    if CONSECUTIVE_PAIRS:
+        # только последовательные события: марковский переход a -> следующий b
+        s = sess.sort(["user_id", "sess_id", "event_time_offset_us"])
+        s = s.with_columns([
+            pl.col("item_id").shift(-1).over(["user_id", "sess_id"]).alias("item_b"),
+            pl.col("event_time_offset_us").shift(-1).over(["user_id", "sess_id"]).alias("t_b"),
+            pl.col("w").shift(-1).over(["user_id", "sess_id"]).alias("w_b"),
+        ])
+        s = s.filter(pl.col("item_b").is_not_null())
+        s = s.filter(pl.col("item_id") != pl.col("item_b"))
+        s = s.with_columns(
+            (pl.col("w_b") * (-(pl.col("t_b") - pl.col("event_time_offset_us"))
+                              / PAIR_TAU).exp()).alias("pair_w")
+        )
+        return s.select([pl.col("item_id").alias("item_a"), pl.col("item_b"),
+                         pl.col("pair_w")])
     left = sess.rename({
         "item_id": "item_a", "event_time_offset_us": "t_a",
         "event_type_id": "et_a", "w": "w_a",

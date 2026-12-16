@@ -90,6 +90,23 @@ def compute_next_labels(hist: pl.DataFrame, val: pl.DataFrame, tmax: int) -> dic
                                          first["w"].to_list())}
 
 
+def ndcg_at_k(preds: dict, labels: dict, k: int = 10) -> float:
+    """NDCG@k по лейблам-весам: средняя по запросам с лейблами."""
+    import math
+    gains: list = []
+    for rid, top in preds.items():
+        lab = labels.get(rid, {})
+        if not lab:
+            continue
+        dcg = sum(lab.get(b, 0.0) / math.log2(i + 2)
+                  for i, b in enumerate(top[:k]))
+        ideal = sorted(lab.values(), reverse=True)[:k]
+        idcg = sum(g / math.log2(i + 2) for i, g in enumerate(ideal))
+        if idcg > 0:
+            gains.append(dcg / idcg)
+    return sum(gains) / len(gains) if gains else 0.0
+
+
 def evaluate(preds: dict, labels: dict, next_labels: dict | None = None) -> dict:
     n_hit, n_req, w_num, w_den = 0, 0, 0.0, 0.0
     n_hit_views, n_req_views = 0, 0
@@ -128,4 +145,5 @@ def evaluate(preds: dict, labels: dict, next_labels: dict | None = None) -> dict
     }
     if next_labels is not None:
         out["next_hit@10"] = n_hit_next / n_req_next if n_req_next else 0.0
+    out["ndcg@10"] = ndcg_at_k(preds, labels, 10)
     return out
