@@ -105,8 +105,11 @@ def normalize_scores(co: pl.DataFrame, pop: pl.DataFrame) -> pl.DataFrame:
         (pl.col("co") / (pl.col("pop_a") ** POP_ALPHA * pl.col("pop_b") ** (1 - POP_ALPHA)))
         .alias("sim")
     )
+    # детерминизм: округляем и добавляем tiebreaker по item_b,
+    # иначе топ соседей может плавать между запусками
+    co = co.with_columns(pl.col("co").round(6), pl.col("sim").round(9))
     co = co.filter(pl.col("co") >= MIN_PAIR_COUNT)
-    co = co.sort(["item_a", "sim"], descending=[False, True])
+    co = co.sort(["item_a", "sim", "item_b"], descending=[False, True, False])
     top = co.group_by("item_a", maintain_order=True).head(TOP_N_NEIGHBORS)
     return top.select(["item_a", "item_b", "sim", "co"])
 
