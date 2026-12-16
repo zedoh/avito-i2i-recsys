@@ -90,11 +90,12 @@ def build_seen_by_request(hist: pl.DataFrame, requests: pl.DataFrame,
     reqs = requests.select(["request_id", "user_id", "anchor_view_offset_us"])
     users = set(requests["user_id"].unique().to_list())
     t_min = int(reqs["anchor_view_offset_us"].min())
-    win = window_us if window_us is not None else 0
-    h = hist.filter(
-        pl.col("user_id").is_in(users)
-        & (pl.col("event_time_offset_us") >= t_min - win)
-    ).select(["user_id", "item_id", "event_time_offset_us"])
+    t_max = int(reqs["anchor_view_offset_us"].max())
+    # события после самого позднего якоря не могут быть "увиденными раньше"
+    cond = pl.col("user_id").is_in(users) & (pl.col("event_time_offset_us") < t_max)
+    if window_us is not None:
+        cond = cond & (pl.col("event_time_offset_us") >= t_min - window_us)
+    h = hist.filter(cond).select(["user_id", "item_id", "event_time_offset_us"])
     j = h.join(reqs, on="user_id")
     j = j.filter(pl.col("event_time_offset_us") < pl.col("anchor_view_offset_us"))
     if window_us is not None:
@@ -157,13 +158,14 @@ def cmd_predict(tag: str) -> None:
         (pl.col("user_id").is_in(req_users))
         & (pl.col("event_time_offset_us") >= t_min - 7 * DAY)
     )
-    seen_pairs = build_seen_by_request(hist, reqx) if EXCLUDE_SEEN else None
-
     for requests, out_name in ((req, "answer.csv"), (reqx, "answer_extra.csv")):
         preds: dict = {}
         n_chunks = (requests.height + PRED_CHUNK - 1) // PRED_CHUNK
         for ci in range(n_chunks):
             chunk = requests.slice(ci * PRED_CHUNK, PRED_CHUNK)
+            # seen-пары считаем для чанка: join всей истории с миллионами
+            # запросов раздувает память, а по частям — нет
+            seen_pairs = build_seen_by_request(hist, chunk) if EXCLUDE_SEEN else None
             user_feats = build_user_feats(hist_win, chunk)
             preds.update(rank_requests_v2(
                 model, chunk, user_feats, tag, seen_pairs,
