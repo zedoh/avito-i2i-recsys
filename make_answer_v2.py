@@ -23,9 +23,9 @@ HOUR_US = 3600 * 1_000_000
 # веса (из псевдо-валидации)
 W_REC = 1.0
 W_FAV = 3.0
-W_SIM = 0.05
+W_SIM = 0.15
 W_POP = 0.0
-TAU = 6 * HOUR_US
+TAU = 24 * HOUR_US
 TOP = 10
 
 
