@@ -17,8 +17,9 @@ print("rows:", ans.height, "requests:", reqs.height)
 print("columns:", ans.columns)
 print("order match:", ans["request_id"].to_list() == reqs["request_id"].to_list())
 
-long = ans.with_columns(pl.col("item_ids").str.split(" ").alias("items")).explode("items") \
-    .with_columns(pl.col("items").cast(pl.Int64))
+long = ans.with_columns(pl.col("item_ids").fill_null("").str.split(" ").alias("items")).explode("items") \
+    .filter(pl.col("items") != "")
+long = long.with_columns(pl.col("items").cast(pl.Int64))
 cnt = ans["item_ids"].str.split(" ").list.len()
 print("items per row: min %d max %d; empty rows: %d" % (cnt.min(), cnt.max(), (cnt == 0).sum()))
 print("rows with <10:", (cnt < 10).sum())

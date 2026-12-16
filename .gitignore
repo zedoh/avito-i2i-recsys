@@ -1,7 +1,6 @@
-data/raw/
+﻿data/raw/
 data/extracted/
 data/processed/
 results/
 __pycache__/
 *.pyc
-answer_extra.csv
