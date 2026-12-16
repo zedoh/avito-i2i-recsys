@@ -18,7 +18,8 @@ import polars as pl
 from src import data as d
 from src.config import (
     OUT_DIR, ANSWER_DIR, VAL_DAYS, DAY, US, N_CAND_CAT, SEED,
-    W_ANCHOR, W_USER, W_CAT, EXCLUDE_SEEN, USE_INCOMING, W_INCOMING,
+    W_ANCHOR, W_USER, W_CAT, EXCLUDE_SEEN, EXCLUDE_CONTACTS_ONLY,
+    USE_INCOMING, W_INCOMING,
     CAT_BOOST, REGION_BOOST, CAT_BOOST_USER, PRED_CHUNK,
 )
 from src.i2i import build_i2i
@@ -81,11 +82,13 @@ def load_seen(hist: pl.DataFrame, users: set[int]) -> dict:
 
 
 def build_seen_by_request(hist: pl.DataFrame, requests: pl.DataFrame,
-                          window_us: int | None = None) -> pl.DataFrame:
+                          window_us: int | None = None,
+                          contacts_only: bool = False) -> pl.DataFrame:
     """(request_id, item_id) — айтемы, которые юзер видел ДО времени запроса.
 
     Важно: только события раньше anchor_view_offset_us, иначе вычистим лейблы.
     window_us ограничивает окно памяти (None — всё время до запроса).
+    contacts_only — только favorite/message (просмотры не считаем контактом).
     """
     reqs = requests.select(["request_id", "user_id", "anchor_view_offset_us"])
     users = set(requests["user_id"].unique().to_list())
@@ -95,7 +98,12 @@ def build_seen_by_request(hist: pl.DataFrame, requests: pl.DataFrame,
     cond = pl.col("user_id").is_in(users) & (pl.col("event_time_offset_us") < t_max)
     if window_us is not None:
         cond = cond & (pl.col("event_time_offset_us") >= t_min - window_us)
-    h = hist.filter(cond).select(["user_id", "item_id", "event_time_offset_us"])
+    cols = ["user_id", "item_id", "event_time_offset_us"]
+    if contacts_only:
+        cols.append("event_type_id")
+    h = hist.filter(cond).select(cols)
+    if contacts_only:
+        h = h.filter(pl.col("event_type_id") != 0)
     j = h.join(reqs, on="user_id")
     j = j.filter(pl.col("event_time_offset_us") < pl.col("anchor_view_offset_us"))
     if window_us is not None:
@@ -113,7 +121,9 @@ def cmd_validate(tag: str) -> None:
     print(f"requests with labels: {sum(1 for v in labels.values() if v)}")
 
     model = Model(tag)
-    seen_pairs = build_seen_by_request(hist, val) if EXCLUDE_SEEN else None
+    seen_pairs = (build_seen_by_request(hist, val,
+                                        contacts_only=EXCLUDE_CONTACTS_ONLY)
+                  if EXCLUDE_SEEN else None)
     user_feats = build_user_feats(hist, val)
     preds = rank_requests_v2(
         model, val, user_feats, tag, seen_pairs,
@@ -165,7 +175,9 @@ def cmd_predict(tag: str) -> None:
             chunk = requests.slice(ci * PRED_CHUNK, PRED_CHUNK)
             # seen-пары считаем для чанка: join всей истории с миллионами
             # запросов раздувает память, а по частям — нет
-            seen_pairs = build_seen_by_request(hist, chunk) if EXCLUDE_SEEN else None
+            seen_pairs = (build_seen_by_request(hist, chunk,
+                                                contacts_only=EXCLUDE_CONTACTS_ONLY)
+                          if EXCLUDE_SEEN else None)
             user_feats = build_user_feats(hist_win, chunk)
             preds.update(rank_requests_v2(
                 model, chunk, user_feats, tag, seen_pairs,
